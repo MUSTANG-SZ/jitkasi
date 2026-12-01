@@ -24,8 +24,23 @@ class NoiseModel(Protocol):
 
 @runtime_checkable
 class TODNoiseModel(NoiseModel, Protocol):
+    """
+    A noise model for TODs.
+    On top of `NoiseModel` this has detector weights and a square root of the noise model:
+    `apply_sqrt` applies an $L$ with `apply_noise` equal to $L^T L$,
+    and `has_sqrt` says whether this instance has a real square root.
+
+    The square root lets a chi-squared be computed as $|Ld - Lm|^2$ with $Ld$ computed once,
+    which only applies $L$ to the model instead of the full noise model to the residual.
+    """
+
     @property
     def det_weights(self) -> Array: ...
+
+    def apply_sqrt(self, dat: Array) -> Array: ...
+
+    @property
+    def has_sqrt(self) -> Array: ...
 
 
 @register_pytree_node_class
@@ -52,6 +67,36 @@ class NoiseI:
             This is not a copy.
         """
         return dat
+
+    def apply_sqrt(self, dat: Array) -> Array:
+        """
+        Apply a square root of the noise model, see `TODNoiseModel`.
+        For the identity this is the identity.
+
+        Parameters
+        ----------
+        dat : Array
+            The input data.
+
+        Returns
+        -------
+        dat : Array
+            The exact same thing as the input `dat`.
+            This is not a copy.
+        """
+        return dat
+
+    @property
+    def has_sqrt(self) -> Array:
+        """
+        Whether this noise model has a real square root, see `TODNoiseModel`.
+
+        Returns
+        -------
+        has_sqrt : Array
+            Always True, as a 0-d boolean array.
+        """
+        return jnp.array(True)
 
     @property
     def det_weights(self) -> Array:
@@ -129,6 +174,38 @@ class NoiseWhite:
             The data with the noise model applied.
         """
         return dat * self.weights[..., None]
+
+    @jit
+    def apply_sqrt(self, dat: Array) -> Array:
+        """
+        Apply a square root of the noise model, see `TODNoiseModel`.
+        This rescales each detector by the square root of its weight.
+
+        Parameters
+        ----------
+        dat : Array
+            The data to apply the square root to.
+            Should be 2d with `dat.shape[0] == len(self.weights)`.
+
+        Returns
+        -------
+        dat_sqrt : Array
+            The data with the square root of the noise model applied.
+        """
+        return dat * jnp.sqrt(self.weights)[..., None]
+
+    @property
+    def has_sqrt(self) -> Array:
+        """
+        Whether this noise model has a real square root, see `TODNoiseModel`.
+        This works inside `jit`, use `bool` on it outside of `jit` to get a python bool.
+
+        Returns
+        -------
+        has_sqrt : Array
+            True if all of the weights are non-negative, as a 0-d boolean array.
+        """
+        return jnp.all(self.weights >= 0)
 
     @property
     def det_weights(self) -> Array:
@@ -235,6 +312,52 @@ class NoiseSmoothedSVD:
         dat_filt = dat_filt.at[:, 0].multiply(0.50)
         dat_filt = dat_filt.at[:, -1].multiply(0.50)
         return dat_filt
+
+    @jit
+    def apply_sqrt(self, dat: Array) -> Array:
+        r"""
+        Apply a square root of the noise model, see `TODNoiseModel`.
+
+        Along time `apply_noise` is $\frac{1}{2} W V^T A W F A W V$,
+        where `dct_i` is $A W$ with $A$ the symmetric cosine matrix,
+        $W = \mathrm{diag}(1, 2, ..., 2, 1)$, and the final endpoint halving is $W/2$.
+        So it is $L^T L$ with $L x = \sqrt{W F / 2}\, \mathrm{dct\_i}(V x)$,
+        the first half of `apply_noise`.
+        The noise model, with all of its detector and time correlations, is unchanged.
+
+        Parameters
+        ----------
+        dat : Array
+            The data to apply the square root to.
+            Should be 2d with `dat.shape[0] == self.v.shape[1]`.
+
+        Returns
+        -------
+        dat_sqrt : Array
+            The data with the square root of the noise model applied.
+            This is in the rotated and cosine transformed basis of the noise,
+            so only sums over it (like $|L d|^2$) are meaningful.
+        """
+        n = dat.shape[-1]
+        dtype = self.filt_spectrum.dtype
+        w = jnp.full(n, 2.0, dtype=dtype).at[0].set(1.0).at[-1].set(1.0)
+        scale = jnp.sqrt(w * self.filt_spectrum[:, :n] / 2)
+        return scale * jm.dct_i(jnp.dot(self.v, dat))
+
+    @property
+    def has_sqrt(self) -> Array:
+        """
+        Whether this noise model has a real square root, see `TODNoiseModel`.
+        The smoothing can make the filter slightly negative through rounding,
+        and then the filter has no real square root.
+        This works inside `jit`, use `bool` on it outside of `jit` to get a python bool.
+
+        Returns
+        -------
+        has_sqrt : Array
+            True if all of `filt_spectrum` is non-negative, as a 0-d boolean array.
+        """
+        return jnp.all(self.filt_spectrum >= 0)
 
     @property
     @jit
