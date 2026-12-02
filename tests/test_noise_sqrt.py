@@ -85,7 +85,7 @@ def test_has_sqrt_jit(name):
 
 
 def test_tod_ldata_not_tod_noise():
-    # Noise models that are not `TODNoiseModel`s (ie: `NoiseWrapper`) get no `ldata`
+    # Noise models that are not `TODNoiseModel`s get no `ldata`
     class NoiseNoSqrt:
         def apply_noise(self, dat):
             return dat

@@ -194,7 +194,7 @@ class TOD:
         """
         Compute and set `ldata`, the data with a square root of the noise model applied.
         It is set to None if the noise model has no square root,
-        either because it is not a `jitkasi.noise.TODNoiseModel` (ie: a `NoiseWrapper`)
+        either because it is not a `jitkasi.noise.TODNoiseModel`
         or because its `has_sqrt` is False.
         `compute_noise` calls this, so only call it yourself after assigning `data` or `noise`
         directly, which resets `ldata`.
