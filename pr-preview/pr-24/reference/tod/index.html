@@ -1505,7 +1505,7 @@ This is a child of the pytree.</p>
 <span class="w">        </span><span class="sd">"""</span>
 <span class="sd">        Compute and set `ldata`, the data with a square root of the noise model applied.</span>
 <span class="sd">        It is set to None if the noise model has no square root,</span>
-<span class="sd">        either because it is not a `jitkasi.noise.TODNoiseModel` (ie: a `NoiseWrapper`)</span>
+<span class="sd">        either because it is not a `jitkasi.noise.TODNoiseModel`</span>
 <span class="sd">        or because its `has_sqrt` is False.</span>
 <span class="sd">        `compute_noise` calls this, so only call it yourself after assigning `data` or `noise`</span>
 <span class="sd">        directly, which resets `ldata`.</span>
@@ -1715,7 +1715,7 @@ If <code>self.noise</code> is None then this is just a copy of <code>self.data</
 
         <p>Compute and set <code>ldata</code>, the data with a square root of the noise model applied.
 It is set to None if the noise model has no square root,
-either because it is not a <code>jitkasi.noise.TODNoiseModel</code> (ie: a <code>NoiseWrapper</code>)
+either because it is not a <code>jitkasi.noise.TODNoiseModel</code>
 or because its <code>has_sqrt</code> is False.
 <code>compute_noise</code> calls this, so only call it yourself after assigning <code>data</code> or <code>noise</code>
 directly, which resets <code>ldata</code>.
@@ -1741,7 +1741,7 @@ This needs concrete arrays, so call it outside of <code>jit</code>.</p>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Compute and set `ldata`, the data with a square root of the noise model applied.</span>
 <span class="sd">    It is set to None if the noise model has no square root,</span>
-<span class="sd">    either because it is not a `jitkasi.noise.TODNoiseModel` (ie: a `NoiseWrapper`)</span>
+<span class="sd">    either because it is not a `jitkasi.noise.TODNoiseModel`</span>
 <span class="sd">    or because its `has_sqrt` is False.</span>
 <span class="sd">    `compute_noise` calls this, so only call it yourself after assigning `data` or `noise`</span>
 <span class="sd">    directly, which resets `ldata`.</span>
