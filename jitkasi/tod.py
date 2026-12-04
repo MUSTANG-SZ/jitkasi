@@ -46,6 +46,14 @@ class TOD:
         should **not** be relied on in any `jitkasi` library code.
         It is intended to be used in user made scripts only.
         This is aux data for the pytree
+    ldata : Optional[Array]
+        The data with a square root $L$ of the noise model applied, $L d$ with
+        `noise.apply_noise` equal to $L^T L$ (see `jitkasi.noise.TODNoiseModel`).
+        With it a chi-squared is $|L d - L m|^2$, so only $L$ has to be applied to the model.
+        Set by `compute_noise` (or `compute_ldata`) when the noise model has a square root,
+        otherwise None.
+        Assigning `data` or `noise` resets it to None, so it never goes stale.
+        This is a child of the pytree.
     """
 
     data: Array
@@ -53,6 +61,7 @@ class TOD:
     y: Array
     noise: n.TODNoiseModel = field(default_factory=n.NoiseI)
     meta: dict = field(default_factory=dict)
+    ldata: Optional[Array] = field(default=None, repr=False)
 
     def __post_init__(self):
         # Check that all sizes are the same
@@ -65,10 +74,18 @@ class TOD:
                 f"Expected 'data', 'x', and 'y' to have the same shape but got {shapes}."
             )
 
-        # Now make everything jax arrays in case we were given numpy arrays
-        self.data = jnp.array(self.data)
+        # Now make everything jax arrays in case we were given numpy arrays.
+        # This is the same data, so don't reset `ldata` like assigning `data` would.
+        object.__setattr__(self, "data", jnp.array(self.data))
         self.x = jnp.array(self.x)
         self.y = jnp.array(self.y)
+
+    def __setattr__(self, name: str, value):
+        # `data_filt` and `ldata` are only valid for the data and noise they were computed from
+        if name in ("data", "noise") and name in self.__dict__:
+            self.__dict__.pop("data_filt", None)
+            self.__dict__["ldata"] = None
+        super().__setattr__(name, value)
 
     @property
     def shape(self) -> tuple[int, ...]:
@@ -142,7 +159,7 @@ class TOD:
         """
         Compute and set the noise model for this TOD.
         This uses `noise_class.compute(dat=self.data...` to compute the noise.
-        Also resets the cache on `data_filt`.
+        Also resets the cache on `data_filt` and computes `ldata`, see `compute_ldata`.
 
         Parameters
         ----------
@@ -171,6 +188,22 @@ class TOD:
         if data is None:
             data = self.data
         self.noise = noise_class.compute(data, *args, **kwargs)
+        self.compute_ldata()
+
+    def compute_ldata(self):
+        """
+        Compute and set `ldata`, the data with a square root of the noise model applied.
+        It is set to None if the noise model has no square root,
+        either because it is not a `jitkasi.noise.TODNoiseModel`
+        or because its `has_sqrt` is False.
+        `compute_noise` calls this, so only call it yourself after assigning `data` or `noise`
+        directly, which resets `ldata`.
+        This needs concrete arrays, so call it outside of `jit`.
+        """
+        ldata = None
+        if isinstance(self.noise, n.TODNoiseModel) and bool(self.noise.has_sqrt):
+            ldata = self.noise.apply_sqrt(self.data)
+        self.ldata = ldata
 
     def recompute_noise(self, data: Optional[Array], *args, **kwargs):
         """
@@ -193,7 +226,7 @@ class TOD:
     # Functions for making this a pytree
     # Don't call this on your own
     def tree_flatten(self) -> tuple[tuple, tuple]:
-        children = (self.data, self.x, self.y, self.noise)
+        children = (self.data, self.x, self.y, self.noise, self.ldata)
         aux_data = tuple()
 
         return (children, aux_data)
@@ -201,7 +234,8 @@ class TOD:
     @classmethod
     def tree_unflatten(cls, aux_data, children) -> Self:
         _ = aux_data
-        return cls(*children)
+        data, x, y, noise, ldata = children
+        return cls(data, x, y, noise, ldata=ldata)
 
 
 @register_pytree_node_class
