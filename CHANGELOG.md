@@ -1,3 +1,10 @@
+## 3.2.0 (2026-12-04)
+
+### Feat
+
+- remove NoiseWrapper class
+- square root of the TOD noise models and a cached TOD.ldata
+
 ## 3.1.1 (2026-11-17)
 
 ### Fix
