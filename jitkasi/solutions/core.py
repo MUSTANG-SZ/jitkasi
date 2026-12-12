@@ -1,182 +1,220 @@
+from __future__ import annotations
+
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, Iterator
+from typing import Any, Iterator, TypeAlias
 
 import jax.numpy as jnp
 import mpi4jax
-from jax import Array, jit
+from jax import jit
 from jax.tree_util import register_pytree_node_class
+from jaxtyping import Array, Float
 from mpi4py import MPI
 from typing_extensions import Self
 
-from ..tod import TODVec
+from ..group import Group
+from ..tod import TOD, TODVec
+
+SolutionData: TypeAlias = Float[Array, "..."]
+Scalar: TypeAlias = Float[Array, ""]
 
 
-# TODO: Figure out math for cuts and jumps
-# @partial(jit, donate_argnames=["val1"])
-def _iadd(val1, val2):
-    val1 = val1.at[:].add(val2)
-    return val1
+@partial(jit, donate_argnames=("val1",))
+def _iadd(val1: SolutionData, val2: SolutionData | float) -> SolutionData:
+    return val1 + val2
 
 
-# @partial(jit, donate_argnames=["val1"])
-def _isub(val1, val2):
-    val1 = val1.at[:].add(-1.0 * val2)
-    return val1
+@partial(jit, donate_argnames=("val1",))
+def _isub(val1: SolutionData, val2: SolutionData | float) -> SolutionData:
+    return val1 - val2
 
 
-# @partial(jit, donate_argnames=["val1"])
-def _imul(val1, val2):
-    val1 = val1.at[:].multiply(val2)
-    return val1
+@partial(jit, donate_argnames=("val1",))
+def _imul(val1: SolutionData, val2: SolutionData | float) -> SolutionData:
+    return val1 * val2
 
 
 @register_pytree_node_class
 @dataclass
 class Solution:
     """
-    Base class defining required functionality for a solution.
-    For mapmaking all that we really need is code to project to and from TODs,
-    additional helper functions are probably needed but anything that needs to
-    be included in a mapmaking script explicitly should be clearly documented.
-
-    This class is non functional but all actual solutions (maps, cuts, etc.) should
-    subclass it and ensure that the required functions are implemented.
+    Base class defining the interface for a solution.
+    Noise models belong to Group, not Solution. Subclasses implement
+    projection to and from a single Group of TODs. Their projection methods
+    must return new objects rather than modify their inputs.
 
     Attributes
     ----------
     name : str
         An identifying string for this solution.
     data : Array
-        The model data we are solving for.
-        For example if we are solving for a map then this is the map,
-        if we are solving for cuts then this is the modeled offsets.
-        Mathematically this is $m$ in $d = Pm + n$.
-        This should always be a child of the pytree.
+        The model parameters.
     comm : MPI.Intracomm
         The MPI communicator to use.
     """
 
     name: str
-    data: Array
+    data: SolutionData
     comm: MPI.Intracomm
 
-    @jit
-    def to_tods(self, todvec: TODVec) -> TODVec:  # type: ignore
-        _ = todvec
-        pass
+    def to_tods(self, group: Group[TOD]) -> Group[TOD]:
+        """
+        Project this solution into a group of TODs.
+        Return a group with the same members and ordering as the input,
+        containing the projected data. Subclasses must implement this.
 
-    @partial(jit, static_argnames=("use_filt"))
-    def from_tods(self, todvec: TODVec, use_filt: bool = True) -> Self:  # type: ignore
-        _ = (todvec, use_filt)
-        pass
+        Parameters
+        ----------
+        group : Group[TOD]
+            TODs containing pointing information.
+
+        Returns
+        -------
+        group_out : Group[TOD]
+            The projected TODs.
+        """
+        _ = group
+        raise NotImplementedError
+
+    def from_tods(self, group: Group[TOD], use_filt: bool = True) -> Self:
+        """
+        Project a group of TODs back into this solution.
+        When `use_filt` is True, use the group's cached filtered data.
+        Subclasses must implement this and return a new solution.
+
+        Parameters
+        ----------
+        group : Group[TOD]
+            TODs to project from.
+        use_filt : bool, default: True
+            If True use the filtered data.
+
+        Returns
+        -------
+        solution_out : Solution
+            The projected solution.
+        """
+        _ = (group, use_filt)
+        raise NotImplementedError
 
     @classmethod
-    def empty(cls, **_) -> Self:  # type: ignore
-        pass
+    def empty(cls, **kwargs: Any) -> Self:
+        """
+        Initialize an empty solution.
+        Subclasses must implement this.
+
+        Parameters
+        ----------
+        **kwargs
+            Parameters used to construct the solution.
+
+        Returns
+        -------
+        solution : Solution
+            An empty solution.
+        """
+        _ = kwargs
+        raise NotImplementedError
 
     def copy(self, deep: bool = False) -> Self:
         """
-        Return of copy of the Solution.
+        Return a copy of the solution.
+        Shallow copies share other objects but copy the data array.
 
         Parameters
         ----------
         deep : bool, default: False
-            If True do a deepcopy so that all contained
-            data is also copied. Otherwise a mostly shallow copy is
-            made and the new Solution will reference the same objects
-            except for `data` which will be a copy.
+            If True also copy all contained objects.
 
         Returns
         -------
         copy : Solution
-            A copy of this Solution.
+            A copy of this solution.
         """
         if deep:
             return deepcopy(self)
-        else:
-            new = copy(self)
-            new.data = new.data.copy()
-            return new
+        new = copy(self)
+        new.data = self.data.copy()
+        return new
 
-    # Math functions
-    def _self_check(self, other: Self):
+    def _self_check(self, other: Self) -> None:
         _ = other
-        pass
 
-    def _get_to_op(self, other: Any) -> Array | Any:
-        to_op = other
+    def _get_to_op(self, other: Any) -> Any:
         if isinstance(other, type(self)):
-            to_op = other.data
             self._self_check(other)
-        return to_op
+            return other.data
+        return other
 
-    def __iadd__(self, other: Self | float) -> Self:
-        to_add = self._get_to_op(other)
-        self.data = _iadd(self.data, to_add)
+    def __iadd__(self, other: Any) -> Self:
+        self.data = _iadd(self.data, self._get_to_op(other))
         return self
 
-    def __add__(self, other: Self | float) -> Self:
-        to_ret = self.copy(deep=True)
-        to_ret += other
-        return to_ret
+    def __add__(self, other: Any) -> Self:
+        result = copy(self)
+        result.data = self.data + self._get_to_op(other)
+        return result
 
-    def __radd__(self, other: Self | float) -> Self:
-        return self.__add__(other)
+    def __radd__(self, other: Any) -> Self:
+        return self + other
 
     def __isub__(self, other: Any) -> Self:
-        to_sub = self._get_to_op(other)
-        self.data = _isub(self.data, to_sub)
+        self.data = _isub(self.data, self._get_to_op(other))
         return self
 
     def __sub__(self, other: Any) -> Self:
-        to_ret = self.copy(deep=True)
-        to_ret -= other
-        return to_ret
+        result = copy(self)
+        result.data = self.data - self._get_to_op(other)
+        return result
 
     def __rsub__(self, other: Any) -> Self:
-        return -1 * self.__sub__(other)
+        result = copy(self)
+        result.data = self._get_to_op(other) - self.data
+        return result
 
     def __imul__(self, other: Any) -> Self:
-        to_sub = self._get_to_op(other)
-        self.data = _imul(self.data, to_sub)
+        self.data = _imul(self.data, self._get_to_op(other))
         return self
 
     def __mul__(self, other: Any) -> Self:
-        to_ret = self.copy(deep=True)
-        to_ret *= other
-        return to_ret
+        result = copy(self)
+        result.data = self.data * self._get_to_op(other)
+        return result
 
     def __rmul__(self, other: Any) -> Self:
-        return self.__mul__(other)
+        return self * other
 
     @jit
-    def __matmul__(self, other: Self) -> Array:
+    def __matmul__(self, other: Self) -> Scalar:
         if not isinstance(other, type(self)):
             raise ValueError(f"Can't dot {type(other)} and {type(self)}")
-        return jnp.sum(self.data * other.data, axis=None)
+        # return jnp.sum(self.data * other.data)
+        return jnp.vdot(self.data, other.data)
 
     @jit
     def reduce(self) -> Self:
         """
-        MPI reduce the solution.
-        This adds up all the data in all insances of this solution.
+        MPI sum the solution's data.
+
+        Returns
+        -------
+        solution : Solution
+            A copy with the data summed across MPI ranks.
         """
-        dat_sum = mpi4jax.allreduce(self.data, op=MPI.SUM, comm=self.comm)
-        self.data = dat_sum
-        return self
+        result = self.copy()
+        result.data = mpi4jax.allreduce(self.data, op=MPI.SUM, comm=self.comm)
+        return result
 
     # Functions for making this a pytree
     # Don't call this on your own
-    def tree_flatten(self) -> tuple[tuple, tuple]:
-        children = (self.data,)
-        aux_data = (self.name, self.comm)
-
-        return (children, aux_data)
+    def tree_flatten(self) -> tuple[tuple[SolutionData], tuple[str, MPI.Intracomm]]:
+        return (self.data,), (self.name, self.comm)
 
     @classmethod
-    def tree_unflatten(cls, aux_data, children) -> Self:
+    def tree_unflatten(
+        cls, aux_data: tuple[str, MPI.Intracomm], children: tuple[SolutionData]
+    ) -> Self:
         name, comm = aux_data
         return cls(name, children[0], comm)
 
@@ -185,228 +223,238 @@ class Solution:
 @dataclass
 class SolutionSet:
     """
-    Class to store collections of Solutions.
-    Eventually this will be responsible for handling most
-    collective (and MPI aware) operations on Solutions.
-
-    Note that while this can mostly be treated like a list, '+' acts
-    in a math like fasion adding Solutions within two SolutionSets together
-    rather than appending them (unlike TODVec which does append).
+    Collection of groups of solutions.
+    Each solution group can have its own noise model. Projection sums every
+    solution in every group into each TOD group. Arithmetic acts elementwise
+    across corresponding groups and solutions, not by concatenation.
 
     Attributes
     ----------
-    solutions : list[Solution]
-        The solutions that belong to this SolutionSet.
-        Indexing and interating the SolutionSet operates on this.
+    solutions : list[Group[Solution]]
+        The groups of solutions in this set.
     comm : MPI.Intracomm
         The MPI communicator to use.
     """
 
-    solutions: list[Solution] = field(default_factory=list)
+    solutions: list[Group[Solution]] = field(default_factory=list)
     comm: MPI.Intracomm = field(default_factory=MPI.COMM_WORLD.Clone)
 
     def copy(self, deep: bool = False) -> Self:
         """
-        Return of copy of the SolutionSet.
+        Return a copy of the SolutionSet.
+        Shallow copies contain new solution objects with copied data arrays.
+        The communicator is preserved.
 
         Parameters
         ----------
         deep : bool, default: False
-            If True do a deepcopy so that all contained
-            Solutions are also copied. Otherwise a shallow copy is
-            made and the new SolutionSet will reference the same Solutions.
+            If True also copy all contained objects.
 
         Returns
         -------
-        copy : TODVec
-            A copy of this TODVec.
+        copy : SolutionSet
+            A copy of this SolutionSet.
         """
-        if deep:
-            return deepcopy(self)
-        return copy(self)
+        groups: list[Group[Solution]] = []
+        for group in self:
+            new_group = group.copy(deep=deep)
+            if not deep:
+                new_group.items = [solution.copy() for solution in group]
+            groups.append(new_group)
+        return type(self)(groups, self.comm)
 
     @jit
     def to_tods(self, todvec: TODVec) -> TODVec:
         """
-        Project the all the Solutions into the same set of TODs.
+        Project and sum all solutions into each TOD group.
+        The input TODVec is not modified. The output preserves its grouping,
+        pointing and noise models, but clears filtered-data caches and ldata.
 
         Parameters
         ----------
         todvec : TODVec
-            TODVec containing TODs to project into.
-            Only used for pointing and shape information,
-            not modified in place.
+            TODs containing pointing and shape information.
 
         Returns
         -------
         todvec_out : TODVec
-            A TODvec each with the Solutions projected into it.
-            The order of TODs here is the same as the input TODVec
-            and the TODs within are shallow copied to the non-data
-            Arrays reference the same memory as the original TODs.
+            TODs with all solutions projected into their data.
         """
-        todvec_out = todvec.copy(deep=False)
-        for tod in todvec_out:
-            tod.data = jnp.zeros_like(tod.data)
-        for solution in self:
-            tmp = solution.to_tods(todvec)
-            for todout, todin in zip(todvec_out, tmp):
-                todout.data = todout.data.at[:].add(todin.data.at[:].get())
-        return todvec_out
+        result = todvec.copy()
+        for out_group, in_group in zip(result, todvec):
+            for out_tod in out_group:
+                out_tod.data = jnp.zeros_like(out_tod.data)
+            for sol_group in self:
+                for sol in sol_group:
+                    projected = sol.to_tods(in_group)
+                    for out_tod, projected_tod in zip(out_group, projected):
+                        out_tod.data = out_tod.data + projected_tod.data
+            out_group.invalidate_cache()
+        return result
 
-    @partial(jit, static_argnames=("use_filt"))
+    @partial(jit, static_argnames=("use_filt",))
     def from_tods(self, todvec: TODVec, use_filt: bool = True) -> Self:
         """
-        Project TODs into the solutions.
+        Project all TOD groups into the solutions.
+        Contributions from different TOD groups are added together.
 
         Parameters
         ----------
         todvec : TODVec
-            TODVec containing TODs to project from.
+            TODs to project from.
         use_filt : bool, default: True
-            If True use data_filt instead of data.
+            If True use the noise-filtered data.
 
         Returns
         -------
         solutionset_out : SolutionSet
-            A SolutionSet with the TODs projected into each Solution.
-            The new Solutions are shallow copies of the current ones so all Arrays
-            except for data reference the same memory as before.
+            The solutions with the TODs projected into their data.
         """
-        solutionset_out = self.copy(deep=False)
-        for i, solution in enumerate(self):
-            solutionset_out[i] = solution.from_tods(todvec, use_filt)
-        return solutionset_out
+        result = self.copy()
+        for out_group, in_group in zip(result, self):
+            for i, sol in enumerate(in_group):
+                total = None
+                for tod_group in todvec:
+                    projected = sol.from_tods(tod_group, use_filt=use_filt)
+                    total = projected if total is None else total + projected
+                if total is None:
+                    total = sol.copy()
+                    total.data = jnp.zeros_like(sol.data)
+                out_group[i] = total
+        return result
 
-    # Math functions
-    def __add__(self, other):
-        summed = self.copy(deep=True)
-
+    def _binary(self, other: Any, op: str) -> Self:
+        groups = []
         if isinstance(other, SolutionSet):
-            if len(self.solutions) != len(other.solutions):
-                raise ValueError(
-                    "SolutionSets can only be added if they contain "
-                    "the same number of solutions"
-                )
+            if len(self) != len(other):
+                raise ValueError("SolutionSets must contain the same number of groups")
 
-            for i in range(len(self.solutions)):
-                summed[i] = self[i] + other[i]
+            for left_group, right_group in zip(self, other):
+                if len(left_group) != len(right_group):
+                    raise ValueError("Corresponding groups must have the same length")
+
+                items = [
+                    getattr(left, op)(right)
+                    for left, right in zip(left_group, right_group)
+                ]
+                groups.append(Group(items, left_group.noise))
         else:
-            for i in range(len(self.solutions)):
-                summed[i] = self[i] + other
+            for group in self:
+                items = [getattr(sol, op)(other) for sol in group]
+                groups.append(Group(items, group.noise))
 
-        return summed
+        return type(self)(groups, self.comm)
 
-    def __radd__(self, other):
+    def __add__(self, other: Any) -> Self:
+        return self._binary(other, "__add__")
+
+    def __radd__(self, other: Any) -> Self:
         return self + other
 
-    def __sub__(self, other):
-        subbed = self.copy(deep=True)
+    def __sub__(self, other: Any) -> Self:
+        return self._binary(other, "__sub__")
 
-        if isinstance(other, SolutionSet):
-            if len(self.solutions) != len(other.solutions):
-                raise ValueError(
-                    "SolutionSets can only be subtracted if they contain "
-                    "the same number of solutions"
-                )
-
-            for i in range(len(self.solutions)):
-                subbed[i] = self[i] - other[i]
-        else:
-            for i in range(len(self.solutions)):
-                subbed[i] = self[i] - other
-
-        return subbed
-
-    def __rsub__(self, other):
+    def __rsub__(self, other: Any) -> SolutionSet:
         if isinstance(other, SolutionSet):
             return other - self
+        return self._binary(other, "__rsub__")
 
-        subbed = self.copy(deep=True)
-        for i in range(len(self.solutions)):
-            subbed[i] = other - self[i]
+    def __mul__(self, other: Any) -> Self:
+        return self._binary(other, "__mul__")
 
-        return subbed
-
-    def __mul__(self, other):
-        product = self.copy(deep=True)
-
-        if isinstance(other, SolutionSet):
-            if len(self.solutions) != len(other.solutions):
-                raise ValueError(
-                    "SolutionSets can only be multiplied if they contain "
-                    "the same number of solutions"
-                )
-
-            for i in range(len(self.solutions)):
-                product[i] = self[i] * other[i]
-        else:
-            for i in range(len(self.solutions)):
-                product[i] = self[i] * other
-
-        return product
-
-    def __rmul__(self, other):
+    def __rmul__(self, other: Any) -> Self:
         return self * other
 
     @jit
-    def __matmul__(self, other: Self) -> Array:
-        if len(self.solutions) != len(other.solutions):
-            raise ValueError(
-                "SolutionSets can only be dotted if they contain the same number of solutions"
-            )
-        tot = jnp.array(0.0)
-        for lsol, rsol in zip(self, other):
-            tot += lsol @ rsol
-        return tot
+    def __matmul__(self, other: Self) -> Scalar:
+        if len(self) != len(other):
+            raise ValueError("SolutionSets must contain the same number of groups")
+        total = jnp.array(0.0)
+        for left_group, right_group in zip(self, other):
+            if len(left_group) != len(right_group):
+                raise ValueError("Corresponding groups must have the same length")
+            for left, right in zip(left_group, right_group):
+                total = total + left @ right
+        return total
 
-    # Functions to make this list like
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.solutions)
 
-    def __getitem__(self, key: int) -> Solution:
+    def __getitem__(self, key: int) -> Group[Solution]:
         if not isinstance(key, int):
             raise TypeError("SolutionSet is indexed by ints")
         return self.solutions[key]
 
-    def __setitem__(self, key: int, value: Solution):
+    @staticmethod
+    def _check_group(value: Group[Solution]) -> None:
+        if not isinstance(value, Group) or not all(
+            isinstance(sol, Solution) for sol in value
+        ):
+            raise TypeError("SolutionSet can only store Groups of Solutions")
+
+    def __setitem__(self, key: int, value: Group[Solution]) -> None:
         if not isinstance(key, int):
             raise TypeError("SolutionSet is indexed by ints")
-        if not isinstance(value, Solution):
-            raise TypeError("SolutionSet can only store instances of Solution")
-
+        self._check_group(value)
         self.solutions[key] = value
 
-    def __delitem__(self, key: int):
+    def __delitem__(self, key: int) -> None:
         if not isinstance(key, int):
             raise TypeError("SolutionSet is indexed by ints")
         del self.solutions[key]
 
-    def __iter__(self) -> Iterator[Solution]:
-        return self.solutions.__iter__()
+    def __iter__(self) -> Iterator[Group[Solution]]:
+        return iter(self.solutions)
 
-    def insert(self, key: int, value: Solution):
+    def iter_solutions(self) -> Iterator[Solution]:
+        """
+        Iterate over individual solutions across all groups.
+
+        Returns
+        -------
+        solutions : Iterator[Solution]
+            An iterator over the solutions.
+        """
+        for group in self:
+            yield from group
+
+    def insert(self, key: int, value: Group[Solution]) -> None:
+        """
+        Insert a group into the SolutionSet.
+
+        Parameters
+        ----------
+        key : int
+            Index at which to insert the group.
+        value : Group[Solution]
+            The group to insert.
+        """
         if not isinstance(key, int):
             raise TypeError("SolutionSet is indexed by ints")
-        if not isinstance(value, Solution):
-            raise TypeError("SolutionSet can only store instances of Solution")
-
+        self._check_group(value)
         self.solutions.insert(key, value)
 
-    def append(self, value):
-        if not isinstance(value, Solution):
-            raise TypeError("SolutionSet can only store instances of Solution")
+    def append(self, value: Group[Solution]) -> None:
+        """
+        Append a group to the SolutionSet.
 
+        Parameters
+        ----------
+        value : Group[Solution]
+            The group to append.
+        """
+        self._check_group(value)
         self.solutions.append(value)
 
     # Functions for making this a pytree
     # Don't call this on your own
-    def tree_flatten(self) -> tuple[tuple, tuple]:
-        children = tuple(self.solutions)
-        aux_data = (self.comm,)
-
-        return (children, aux_data)
+    def tree_flatten(
+        self,
+    ) -> tuple[tuple[Group[Solution], ...], tuple[MPI.Intracomm]]:
+        return tuple(self.solutions), (self.comm,)
 
     @classmethod
-    def tree_unflatten(cls, aux_data, children) -> Self:
+    def tree_unflatten(
+        cls, aux_data: tuple[MPI.Intracomm], children: tuple[Group[Solution], ...]
+    ) -> Self:
         return cls(list(children), *aux_data)

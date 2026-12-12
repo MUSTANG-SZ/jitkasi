@@ -1,19 +1,30 @@
 """
-Core mapmaking functions.
+Core mapmaking functions for TODs and solutions.
 """
 
 from functools import partial
+from typing import TypeAlias
 
+import jax.numpy as jnp
 from jax import jit, lax
+from jaxtyping import Array, Float
 
 from .solutions import SolutionSet
 from .tod import TODVec
+
+Scalar: TypeAlias = Float[Array, ""]
+TODData: TypeAlias = tuple[tuple[Array, ...], ...]
+PCGState: TypeAlias = tuple[
+    TODVec, SolutionSet, SolutionSet, SolutionSet, SolutionSet, SolutionSet, Scalar
+]
 
 
 @jit
 def make_lhs(solutionset: SolutionSet, todvec: TODVec) -> SolutionSet:
     r"""
     Make the left-hand side of the mapmaker equation: $P^T N^{-1} P m$.
+    Projection, noise filtering, and backprojection are performed
+    one group at a time to avoid storing intermediate TODVecs.
 
     Parameters
     ----------
@@ -25,10 +36,29 @@ def make_lhs(solutionset: SolutionSet, todvec: TODVec) -> SolutionSet:
     Returns
     -------
     lhs : SolutionSet
-        The result of applying P.T N^-1 P to `solutionset`.
+        The result of applying $P^T N^{-1} P$ to `solutionset`.
     """
-    projected = solutionset.to_tods(todvec)
-    return solutionset.from_tods(projected, use_filt=True)
+    lhs = solutionset.copy()
+    for group in lhs:
+        for solution in group:
+            solution.data = jnp.zeros_like(solution.data)
+    for tod_group in todvec:
+        projected = tuple(jnp.zeros_like(tod.data) for tod in tod_group)
+        for sol_group in solutionset:
+            for solution in sol_group:
+                tmp = solution.to_tods(tod_group)
+                projected = tuple(dat + tod.data for dat, tod in zip(projected, tmp))
+        filtered = tod_group.apply_noise(projected)
+        filtered_group = tod_group.copy()
+        filtered_group.items = [tod.copy() for tod in tod_group]
+        for tod, data in zip(filtered_group, filtered):
+            tod.data = data
+        filtered_group.invalidate_cache()
+        for out_group, sol_group in zip(lhs, solutionset):
+            for out_sol, solution in zip(out_group, sol_group):
+                tmp = solution.from_tods(filtered_group, use_filt=False)
+                out_sol.data = out_sol.data + tmp.data
+    return lhs
 
 
 @jit
@@ -48,42 +78,45 @@ def make_rhs(solutionset: SolutionSet, todvec: TODVec) -> SolutionSet:
     rhs : SolutionSet
         The noise-weighted data projected into solution space.
     """
-    return solutionset.from_tods(todvec, use_filt=True)
+    result = todvec.copy()
+    for source, target in zip(todvec, result):
+        filtered = source.data_filt
+        for tod, values in zip(target, filtered):
+            tod.data = values
+        target.invalidate_cache()
+    return solutionset.from_tods(result, use_filt=False)
 
 
-def _pcg_step(step, pars):
+def _pcg_step(step: int, pars: PCGState) -> PCGState:
     r"""
     Perform one preconditioned conjugate-gradient iteration.
+    The system solved is $Ax=b$, where $A=P^T N^{-1}P$ is assumed to be
+    symmetric positive definite. The preconditioner approximates $A^{-1}$.
 
-    The system solved is $A x = b$, where $A$ is assumed to be
-    symmetric positive definite and the preconditioner represents
-    an approximation to $A$ inverse.
+    Parameters
+    ----------
+    step : int
+        Iteration index. Unused, required by `lax.fori_loop`.
+    pars : PCGState
+        TODs, preconditioner, search direction, solution, residual,
+        preconditioned residual, and their inner product.
+
+    Returns
+    -------
+    pars : PCGState
+        The updated PCG state.
     """
     _ = step
-
     todvec, precon, p, x, r, z, rz = pars
-
-    # Apply A = P.T N^-1 P to the current search direction.
     Ap = make_lhs(p, todvec)
-
-    # Compute the step length.
     pAp = p @ Ap
     alpha = rz / pAp
-
-    # Update the solution and residual.
     x = x + alpha * p
     r = r - alpha * Ap
-
-    # Apply the inverse preconditioner to the new residual.
     z = precon * r
-
-    # Compute the new residual-preconditioned-residual product.
     rz_new = r @ z
-
-    # Update the search direction.
     beta = rz_new / rz
     p = z + beta * p
-
     return todvec, precon, p, x, r, z, rz_new
 
 
@@ -97,7 +130,6 @@ def run_pcg(
 ) -> SolutionSet:
     r"""
     Solve the mapmaking system using preconditioned conjugate gradients.
-
     The system we are solving is:
 
     $$
@@ -107,7 +139,7 @@ def run_pcg(
     Parameters
     ----------
     rhs : SolutionSet
-        Right-hand side, $P^T N^{-1} d$.
+        Right-hand side, $P^T N^{-1}d$.
     todvec : TODVec
         TODs providing pointing, data, and noise information.
     x0 : SolutionSet
@@ -125,28 +157,13 @@ def run_pcg(
     """
     if maxiter < 0:
         raise ValueError("maxiter must be non-negative.")
-
-    # Initial residual: r_0 = b - A x_0.
     lhs = make_lhs(x0, todvec)
     r = rhs - lhs
-
-    # Apply the inverse preconditioner.
     z = precon * r
-
-    # Initial search direction.
-    p = z.copy(deep=True)
-
-    # Initial inner product used to compute alpha and beta.
+    p = z.copy()
     rz = r @ z
-
-    # Preserve the initial guess.
-    x = x0.copy(deep=True)
-
-    carry = (todvec, precon, p, x, r, z, rz)
-
-    # Fixed iteration count; keep the loop rolled to avoid code
-    # expansion for large iteration counts.
+    x = x0.copy()
+    carry: PCGState = (todvec, precon, p, x, r, z, rz)
     carry = lax.fori_loop(0, maxiter, _pcg_step, carry)
-
     _, _, _, x, _, _, _ = carry
     return x
