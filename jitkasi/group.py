@@ -120,8 +120,6 @@ class Group(Generic[T]):
         noise = self.noise
         if not isinstance(noise, n.TODNoiseModel):
             raise TypeError("The noise model does not support square-root filtering")
-        if not bool(noise.has_sqrt):
-            raise ValueError("Can't apply sqrt if the noise model has no sqrt")
         if data is None:
             data = self.data
         return tuple(noise.apply_sqrt(data))
