@@ -418,6 +418,9 @@ class SolutionSet:
         for group in self:
             yield from group
 
+    def iter_data(self) -> Iterator[Solution]:
+        return self.iter_solutions()
+
     def insert(self, key: int, value: Group[Solution]) -> None:
         """
         Insert a group into the SolutionSet.

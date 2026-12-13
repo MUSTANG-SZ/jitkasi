@@ -228,6 +228,9 @@ class TODVec:
         for group in self.tods:
             yield from group
 
+    def iter_data(self) -> Iterator[TOD]:
+        return self.iter_tods()
+
     def __len__(self) -> int:
         return len(self.tods)
 
