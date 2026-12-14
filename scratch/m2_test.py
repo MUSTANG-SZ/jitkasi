@@ -174,13 +174,7 @@ tmp[ii] = 1.0 / tmp[ii]
 mprecon.maps[0].map[:] = tmp[:]
 
 log("Building naive map")
-# Cache observed N^-1 d before constructing the map.
-for group in todvec:
-    _ = group.data_filt
-# The map projection API accepts a single group. Sum the contributions.
-binned = jnp.zeros_like(jmap.data)
-for group in todvec:
-    binned = binned + jmap.from_tods(group, use_filt=True).data
+binned = jmap.from_tods(todvec, use_filt=True).data
 jmap = jmap.make_ivar(todvec)
 ivar = jmap.ivar
 valid_ivar = jnp.isfinite(ivar) & (ivar >= 1)

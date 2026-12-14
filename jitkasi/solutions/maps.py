@@ -102,38 +102,40 @@ class WCSMap(Solution):
     def y(self) -> MapArray:
         return self.xy[1]
 
-    def to_tods(self, group: Group[TOD]) -> Group[TOD]:
+    def to_tods(self, todvec: TODVec) -> TODVec:
         """
-        Project the map into one group of TODs without changing the input.
+        Project the map into all TOD groups without modifying the input.
 
         Parameters
         ----------
-        group : Group[TOD]
-            TODs containing the pointing information.
+        todvec : TODVec
+            TODs containing pointing information.
 
         Returns
         -------
-        group_out : Group[TOD]
-            A copy of the group with the map projected into its data.
+        todvec_out : TODVec
+            TODs with the map projected into their data.
         """
-        result = group.copy()
-        result.items = [tod.copy() for tod in group]
-        for tod in result:
-            if tod.xpix is not None and tod.ypix is not None:
-                tod.data = map2tod_pix(self.data, tod.xpix, tod.ypix)
-            else:
-                tod.data = _map_to_tod(self.data, tod.x, tod.y, self.wcs)
-        result.invalidate_cache()
+        result = todvec.copy()
+
+        for group in result:
+            for tod in group:
+                if tod.xpix is not None and tod.ypix is not None:
+                    tod.data = map2tod_pix(self.data, tod.xpix, tod.ypix)
+                else:
+                    tod.data = _map_to_tod(self.data, tod.x, tod.y, self.wcs)
+            group.invalidate_cache()
+
         return result
 
-    def from_tods(self, group: Group[TOD], use_filt: bool = True) -> Self:
+    def from_tods(self, todvec: TODVec, use_filt: bool = True) -> Self:
         r"""
-        Backproject a group into a map using bilinear weights.
-        If `use_filt` is True, use the cached $N^{-1}d$ from the group.
+        Backproject all TOD groups into a map using bilinear weights.
+        If `use_filt` is True use the cached $N^{-1}d$ from each group.
 
         Parameters
         ----------
-        group : Group[TOD]
+        todvec : TODVec
             TODs to project from.
         use_filt : bool, default: True
             If True use the noise-filtered data.
@@ -144,14 +146,19 @@ class WCSMap(Solution):
             A copy of this map with the projected TODs in its data.
         """
         data_out = jnp.zeros_like(self.data)
-        arrays = group.data_filt if use_filt else group.data
-        for tod, data in zip(group, arrays):
-            if tod.xpix is not None and tod.ypix is not None:
-                data_out = tod2map_pix(data_out, data, tod.xpix, tod.ypix)
-            else:
-                data_out = _tod_to_map(data_out, data, tod.x, tod.y, self.wcs)
+
+        for group in todvec:
+            arrays = group.data_filt if use_filt else group.data
+
+            for tod, data in zip(group, arrays):
+                if tod.xpix is not None and tod.ypix is not None:
+                    data_out = tod2map_pix(data_out, data, tod.xpix, tod.ypix)
+                else:
+                    data_out = _tod_to_map(data_out, data, tod.x, tod.y, self.wcs)
+
         result = self.copy()
         result.data = data_out
+
         return result
 
     def make_hits(self, todvec: TODVec, make_ivar: bool = True) -> Self:
