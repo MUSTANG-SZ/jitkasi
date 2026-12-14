@@ -189,8 +189,7 @@ class Solution:
     def __matmul__(self, other: Self) -> Scalar:
         if not isinstance(other, type(self)):
             raise ValueError(f"Can't dot {type(other)} and {type(self)}")
-        # return jnp.sum(self.data * other.data)
-        return jnp.vdot(self.data, other.data)
+        return jnp.sum(self.data * other.data)
 
     @jit
     def reduce(self) -> Self:
