@@ -1,3 +1,17 @@
+## 4.0.0 (2026-12-14)
+
+### Feat
+
+- add common data iterator
+- introduce group object, tweak solution API to match TOD, jaxtyping, a ton of docstrings, cache pointings, and some performance tweaks
+
+### Fix
+
+- chekc inside during map2tod
+- remove unused cast
+- back to sum
+- remove bad check
+
 ## 3.2.0 (2026-12-04)
 
 ### Feat
