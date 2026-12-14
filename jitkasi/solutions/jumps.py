@@ -27,9 +27,9 @@ JumpOffsets: TypeAlias = tuple[tuple[int, ...], ...]
 class Jumps(Solution):
     r"""
     Piecewise-constant additive offsets beginning at marked sample indices.
-    Each jump parameter is the offset *change* at its marked time, so
+    Each jump parameter is the offset **change** at its marked time, so
     successive jumps add. For detector $d$ and sample $t$,
-    $$(P_j a)_{d,t}=\sum_{k:t_k\le t}a_{d,k}.$$
+    $(P_j a)_{d,t}=\sum_{k:t_k\le t}a_{d,k}.$
     Jump times are sorted within each detector. The group and TOD ordering
     must match the TODVec used to initialize the solution.
 
