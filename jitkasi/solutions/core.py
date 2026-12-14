@@ -205,11 +205,13 @@ class Solution:
 
     # Functions for making this a pytree
     # Don't call this on your own
-    def tree_flatten(self):
+    def tree_flatten(self) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
         return (self.data,), (self.name, self.comm)
 
     @classmethod
-    def tree_unflatten(cls, aux_data, children) -> Self:
+    def tree_unflatten(
+        cls, aux_data: tuple[Any, ...], children: tuple[Any, ...]
+    ) -> Self:
         name, comm = aux_data
         return cls(name, children[0], comm)
 
