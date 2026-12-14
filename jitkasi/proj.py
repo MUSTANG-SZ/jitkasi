@@ -114,10 +114,15 @@ def map2tod_pix(
     w10 = dx * (1.0 - dy)
     w01 = (1.0 - dx) * dy
     w11 = dx * dy
-    p00 = map_data.at[x0, y0].get(mode="fill", fill_value=0.0)
-    p10 = map_data.at[x1, y0].get(mode="fill", fill_value=0.0)
-    p01 = map_data.at[x0, y1].get(mode="fill", fill_value=0.0)
-    p11 = map_data.at[x1, y1].get(mode="fill", fill_value=0.0)
+    nx, ny = map_data.shape
+    inside00 = (x0 >= 0) * (x0 < nx) * (y0 >= 0) * (y0 < ny)
+    inside10 = (x1 >= 0) * (x1 < nx) * (y0 >= 0) * (y0 < ny)
+    inside01 = (x0 >= 0) * (x0 < nx) * (y1 >= 0) * (y1 < ny)
+    inside11 = (x1 >= 0) * (x1 < nx) * (y1 >= 0) * (y1 < ny)
+    p00 = jnp.where(inside00, map_data.at[x0, y0].get(mode="fill", fill_value=0.0), 0.0)
+    p10 = jnp.where(inside10, map_data.at[x1, y0].get(mode="fill", fill_value=0.0), 0.0)
+    p01 = jnp.where(inside01, map_data.at[x0, y1].get(mode="fill", fill_value=0.0), 0.0)
+    p11 = jnp.where(inside11, map_data.at[x1, y1].get(mode="fill", fill_value=0.0), 0.0)
     tod = w00 * p00 + w10 * p10 + w01 * p01 + w11 * p11
     return jnp.where(valid, tod, 0.0)
 
