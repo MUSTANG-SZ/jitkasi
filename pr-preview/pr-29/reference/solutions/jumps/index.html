@@ -970,9 +970,9 @@
 
 
         <p>Piecewise-constant additive offsets beginning at marked sample indices.
-Each jump parameter is the offset <em>change</em> at its marked time, so
+Each jump parameter is the offset <strong>change</strong> at its marked time, so
 successive jumps add. For detector <span class="arithmatex">\(d\)</span> and sample <span class="arithmatex">\(t\)</span>,
-$<span class="arithmatex">\((P_j a)_{d,t}=\sum_{k:t_k\le t}a_{d,k}.\)</span>$
+<span class="arithmatex">\((P_j a)_{d,t}=\sum_{k:t_k\le t}a_{d,k}.\)</span>
 Jump times are sorted within each detector. The group and TOD ordering
 must match the TODVec used to initialize the solution.</p>
 
@@ -1268,9 +1268,9 @@ must match the TODVec used to initialize the solution.</p>
 <span class="k">class</span><span class="w"> </span><span class="nc">Jumps</span><span class="p">(</span><span class="n">Solution</span><span class="p">):</span>
 <span class="w">    </span><span class="sa">r</span><span class="sd">"""</span>
 <span class="sd">    Piecewise-constant additive offsets beginning at marked sample indices.</span>
-<span class="sd">    Each jump parameter is the offset *change* at its marked time, so</span>
+<span class="sd">    Each jump parameter is the offset **change** at its marked time, so</span>
 <span class="sd">    successive jumps add. For detector $d$ and sample $t$,</span>
-<span class="sd">    $$(P_j a)_{d,t}=\sum_{k:t_k\le t}a_{d,k}.$$</span>
+<span class="sd">    $(P_j a)_{d,t}=\sum_{k:t_k\le t}a_{d,k}.$</span>
 <span class="sd">    Jump times are sorted within each detector. The group and TOD ordering</span>
 <span class="sd">    must match the TODVec used to initialize the solution.</span>
 
