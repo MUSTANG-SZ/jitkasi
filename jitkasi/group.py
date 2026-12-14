@@ -147,7 +147,7 @@ class Group(Generic[T]):
         """
         if data is None:
             data = self.data
-        self.noise = noise_class.compute(tuple(data), *args, **kwargs)
+        self.noise = noise_class.compute(data, *args, **kwargs)
         self.compute_ldata()
 
     def recompute_noise(
