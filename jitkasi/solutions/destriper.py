@@ -20,7 +20,7 @@ BaselineCounts: TypeAlias = tuple[tuple[int, ...], ...]
 
 @register_pytree_node_class
 @dataclass
-class DestriperSolution(Solution):
+class Destriper(Solution):
     r"""
     Solve for piecewise-constant baselines independently for each detector.
     For baseline length $L$, sample $t$ belongs to baseline
@@ -76,7 +76,7 @@ class DestriperSolution(Solution):
 
         Returns
         -------
-        solution : DestriperSolution
+        solution : Destriper
             One baseline parameter per detector and time segment.
         """
         if not isinstance(baseline_length, int) or baseline_length < 1:
@@ -87,7 +87,7 @@ class DestriperSolution(Solution):
             gs, go, gc = [], [], []
             for tod in group:
                 if tod.data.ndim != 2:
-                    raise ValueError("DestriperSolution requires (ndet, nsamp) TODs")
+                    raise ValueError("Destriper requires (ndet, nsamp) TODs")
                 ndet, nsamp = tod.data.shape
                 nbase = (nsamp + baseline_length - 1) // baseline_length
                 gs.append((ndet, nsamp))
@@ -119,7 +119,7 @@ class DestriperSolution(Solution):
 
         Returns
         -------
-        solution : DestriperSolution
+        solution : Destriper
             A zero-valued baseline solution.
         """
         return cls.from_todvec(**kwargs)
@@ -171,7 +171,7 @@ class DestriperSolution(Solution):
 
         Returns
         -------
-        solution_out : DestriperSolution
+        solution_out : Destriper
             Baseline sums from the input TODs.
         """
         self._check_todvec(todvec)

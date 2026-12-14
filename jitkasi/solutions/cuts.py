@@ -27,7 +27,7 @@ CutAux: TypeAlias = tuple[str, MPI.Intracomm, CutShapes, CutOffsets]
 
 @register_pytree_node_class
 @dataclass
-class CutSolution(Solution):
+class Cuts(Solution):
     r"""
     Solution for an additive nuisance parameter at every cut TOD sample.
     Each cut sample has its own parameter. The cut projection $P_c$ places
@@ -85,7 +85,7 @@ class CutSolution(Solution):
 
         Returns
         -------
-        solution : CutSolution
+        solution : Cuts
             A solution with one zero-valued parameter per cut sample.
         """
         if len(masks) != len(todvec):
@@ -135,7 +135,7 @@ class CutSolution(Solution):
 
         Returns
         -------
-        solution : CutSolution
+        solution : Cuts
             An empty cut solution.
         """
         return cls.from_masks(**kwargs)
@@ -195,7 +195,7 @@ class CutSolution(Solution):
 
         Returns
         -------
-        solution_out : CutSolution
+        solution_out : Cuts
             A solution containing the projected cut samples.
         """
         self._check_todvec(todvec)

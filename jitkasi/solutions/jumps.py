@@ -24,7 +24,7 @@ JumpOffsets: TypeAlias = tuple[tuple[int, ...], ...]
 
 @register_pytree_node_class
 @dataclass
-class JumpSolution(Solution):
+class Jumps(Solution):
     r"""
     Piecewise-constant additive offsets beginning at marked sample indices.
     Each jump parameter is the offset *change* at its marked time, so
@@ -77,7 +77,7 @@ class JumpSolution(Solution):
 
         Returns
         -------
-        solution : JumpSolution
+        solution : Jumps
             Zero-valued jump solution.
         """
         if len(indices) != len(todvec):
@@ -90,7 +90,7 @@ class JumpSolution(Solution):
             gi, gs, go = [], [], []
             for tod, raw in zip(group, group_indices):
                 if tod.data.ndim != 2:
-                    raise ValueError("JumpSolution requires (ndet, nsamp) TODs")
+                    raise ValueError("Jumps requires (ndet, nsamp) TODs")
                 idx = np.asarray(raw)
                 if idx.ndim != 1 or not np.issubdtype(idx.dtype, np.integer):
                     raise TypeError("Jump indices must be a 1D integer array")
@@ -130,7 +130,7 @@ class JumpSolution(Solution):
 
         Returns
         -------
-        solution : JumpSolution
+        solution : Jumps
             A zero-valued jump solution.
         """
         return cls.from_indices(**kwargs)
@@ -185,7 +185,7 @@ class JumpSolution(Solution):
 
         Returns
         -------
-        solution_out : JumpSolution
+        solution_out : Jumps
             A solution containing the backprojected jump amplitudes.
         """
         self._check_todvec(todvec)
