@@ -154,11 +154,16 @@ log(f"minkasi noise {time.time() - t0}")
 
 log("Computing hits and precon")
 jmap = jmap.make_hits(todvec, False)
+max_hits = jnp.max(jnp.where(jnp.isfinite(jmap.hits), jmap.hits, 0.0))
+min_hits = 0.1 * max_hits
+jmap.mask = jnp.isfinite(jmap.hits) & (jmap.hits >= min_hits) & (jmap.hits > 0)
+n_masked = int(jnp.count_nonzero(~jmap.mask))
+log(
+    f"Masked {n_masked}/{jmap.mask.size} pixels ({100 * n_masked / jmap.mask.size:.2f}%) with hits < {float(min_hits):.2f}"
+)
 precon = jmap.copy(deep=True)
 precon.data = jnp.where(
-    jnp.isfinite(jmap.hits) & (jmap.hits > 1),
-    1.0 / jnp.where(jmap.hits > 1, jmap.hits, 1.0),
-    0.0,
+    jmap.mask * (jmap.hits > 1), 1.0 / jnp.where(jmap.hits > 1, jmap.hits, 1.0), 0.0
 )
 array_stats("Preconditioner", precon.data)
 require_finite("Preconditioner", precon.data)
@@ -174,16 +179,10 @@ tmp[ii] = 1.0 / tmp[ii]
 mprecon.maps[0].map[:] = tmp[:]
 
 log("Building naive map")
-# Cache observed N^-1 d before constructing the map.
-for group in todvec:
-    _ = group.data_filt
-# The map projection API accepts a single group. Sum the contributions.
-binned = jnp.zeros_like(jmap.data)
-for group in todvec:
-    binned = binned + jmap.from_tods(group, use_filt=True).data
+binned = jmap.from_tods(todvec, use_filt=True).data
 jmap = jmap.make_ivar(todvec)
 ivar = jmap.ivar
-valid_ivar = jnp.isfinite(ivar) & (ivar >= 1)
+valid_ivar = jmap.mask * jnp.isfinite(ivar) & (ivar >= 1)
 naive = jmap.copy()
 naive.data = jnp.where(valid_ivar, binned / jnp.where(valid_ivar, ivar, 1.0), 0.0)
 naive.data = jnp.nan_to_num(naive.data, nan=0.0, posinf=0.0, neginf=0.0)

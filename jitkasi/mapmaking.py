@@ -38,27 +38,8 @@ def make_lhs(solutionset: SolutionSet, todvec: TODVec) -> SolutionSet:
     lhs : SolutionSet
         The result of applying $P^T N^{-1} P$ to `solutionset`.
     """
-    lhs = solutionset.copy()
-    for group in lhs:
-        for solution in group:
-            solution.data = jnp.zeros_like(solution.data)
-    for tod_group in todvec:
-        projected = tuple(jnp.zeros_like(tod.data) for tod in tod_group)
-        for sol_group in solutionset:
-            for solution in sol_group:
-                tmp = solution.to_tods(tod_group)
-                projected = tuple(dat + tod.data for dat, tod in zip(projected, tmp))
-        filtered = tod_group.apply_noise(projected)
-        filtered_group = tod_group.copy()
-        filtered_group.items = [tod.copy() for tod in tod_group]
-        for tod, data in zip(filtered_group, filtered):
-            tod.data = data
-        filtered_group.invalidate_cache()
-        for out_group, sol_group in zip(lhs, solutionset):
-            for out_sol, solution in zip(out_group, sol_group):
-                tmp = solution.from_tods(filtered_group, use_filt=False)
-                out_sol.data = out_sol.data + tmp.data
-    return lhs
+    projected = solutionset.to_tods(todvec)
+    return solutionset.from_tods(projected, use_filt=True)
 
 
 @jit

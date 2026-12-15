@@ -17,14 +17,14 @@ from jaxtyping import Array, Bool, Float
 from mpi4py import MPI
 from typing_extensions import Self
 
-from ..group import Group
 from ..noise import TODNoiseModel
 from ..proj import map2tod, map2tod_pix, tod2map, tod2map_pix
-from ..tod import TOD, TODVec
+from ..tod import TODVec
 from ..wcs import JAXWCS
 from .core import Solution
 
 MapArray = Float[Array, "nx ny"]
+MapMask = Bool[Array, "nx ny"]
 TODArray = Float[Array, "det sample"]
 MapData = tuple[MapArray, ...]
 
@@ -66,6 +66,8 @@ class WCSMap(Solution):
         Inverse-variance map, initially ones.
     hits : Array
         Coverage map, initially zeros.
+    mask : Array
+        Boolean mask of pixels included in the solve, initially True everywhere.
     xy : tuple[Array, Array]
         (Cached Property) Right ascension and declination at every map pixel,
         in radians, with the same shape as `data`.
@@ -78,12 +80,15 @@ class WCSMap(Solution):
     wcs: JAXWCS
     ivar: MapArray = field(default_factory=lambda: jnp.ones(1))
     hits: MapArray = field(default_factory=lambda: jnp.zeros(1))
+    mask: MapMask = field(default_factory=lambda: jnp.ones(1, dtype=bool))
 
     def __post_init__(self) -> None:
         if self.ivar.shape != self.data.shape:
             self.ivar = jnp.ones_like(self.data)
         if self.hits.shape != self.data.shape:
             self.hits = jnp.zeros_like(self.data)
+        if self.mask.shape != self.data.shape:
+            self.mask = jnp.ones_like(self.data, dtype=bool)
 
     @cached_property
     def xy(self) -> tuple[MapArray, MapArray]:
@@ -102,38 +107,39 @@ class WCSMap(Solution):
     def y(self) -> MapArray:
         return self.xy[1]
 
-    def to_tods(self, group: Group[TOD]) -> Group[TOD]:
+    def to_tods(self, todvec: TODVec) -> TODVec:
         """
-        Project the map into one group of TODs without changing the input.
+        Project the map into all TOD groups without modifying the input.
 
         Parameters
         ----------
-        group : Group[TOD]
-            TODs containing the pointing information.
+        todvec : TODVec
+            TODs containing pointing information.
 
         Returns
         -------
-        group_out : Group[TOD]
-            A copy of the group with the map projected into its data.
+        todvec_out : TODVec
+            TODs with the map projected into their data.
         """
-        result = group.copy()
-        result.items = [tod.copy() for tod in group]
-        for tod in result:
-            if tod.xpix is not None and tod.ypix is not None:
-                tod.data = map2tod_pix(self.data, tod.xpix, tod.ypix)
-            else:
-                tod.data = _map_to_tod(self.data, tod.x, tod.y, self.wcs)
-        result.invalidate_cache()
+        result = todvec.copy()
+        map_data = jnp.where(self.mask, self.data, 0.0)
+        for group in result:
+            for tod in group:
+                if tod.xpix is not None and tod.ypix is not None:
+                    tod.data = map2tod_pix(map_data, tod.xpix, tod.ypix)
+                else:
+                    tod.data = _map_to_tod(map_data, tod.x, tod.y, self.wcs)
+            group.invalidate_cache()
         return result
 
-    def from_tods(self, group: Group[TOD], use_filt: bool = True) -> Self:
+    def from_tods(self, todvec: TODVec, use_filt: bool = True) -> Self:
         r"""
-        Backproject a group into a map using bilinear weights.
-        If `use_filt` is True, use the cached $N^{-1}d$ from the group.
+        Backproject all TOD groups into a map using bilinear weights.
+        If `use_filt` is True use the cached $N^{-1}d$ from each group.
 
         Parameters
         ----------
-        group : Group[TOD]
+        todvec : TODVec
             TODs to project from.
         use_filt : bool, default: True
             If True use the noise-filtered data.
@@ -144,14 +150,15 @@ class WCSMap(Solution):
             A copy of this map with the projected TODs in its data.
         """
         data_out = jnp.zeros_like(self.data)
-        arrays = group.data_filt if use_filt else group.data
-        for tod, data in zip(group, arrays):
-            if tod.xpix is not None and tod.ypix is not None:
-                data_out = tod2map_pix(data_out, data, tod.xpix, tod.ypix)
-            else:
-                data_out = _tod_to_map(data_out, data, tod.x, tod.y, self.wcs)
+        for group in todvec:
+            arrays = group.data_filt if use_filt else group.data
+            for tod, data in zip(group, arrays):
+                if tod.xpix is not None and tod.ypix is not None:
+                    data_out = tod2map_pix(data_out, data, tod.xpix, tod.ypix)
+                else:
+                    data_out = _tod_to_map(data_out, data, tod.x, tod.y, self.wcs)
         result = self.copy()
-        result.data = data_out
+        result.data = jnp.where(self.mask, data_out, 0.0)
         return result
 
     def make_hits(self, todvec: TODVec, make_ivar: bool = True) -> Self:
@@ -216,6 +223,7 @@ class WCSMap(Solution):
         """
         return self.make_hits(todvec, make_ivar=True)
 
+    @jit
     def reduce(self) -> Self:
         """
         MPI sum the map, inverse variance, and hits without mutation.
@@ -295,18 +303,23 @@ class WCSMap(Solution):
     # Don't call this on your own
     def tree_flatten(
         self,
-    ) -> tuple[tuple[MapArray, MapArray, MapArray, JAXWCS], tuple[str, MPI.Intracomm]]:
-        return (self.data, self.ivar, self.hits, self.wcs), (self.name, self.comm)
+    ) -> tuple[
+        tuple[MapArray, MapArray, MapArray, JAXWCS, MapMask], tuple[str, MPI.Intracomm]
+    ]:
+        return (self.data, self.ivar, self.hits, self.wcs, self.mask), (
+            self.name,
+            self.comm,
+        )
 
     @classmethod
     def tree_unflatten(
         cls,
         aux_data: tuple[str, MPI.Intracomm],
-        children: tuple[MapArray, MapArray, MapArray, JAXWCS],
+        children: tuple[MapArray, MapArray, MapArray, JAXWCS, MapMask],
     ) -> Self:
         name, comm = aux_data
-        data, ivar, hits, wcs = children
-        return cls(name, data, comm, wcs, ivar, hits)
+        data, ivar, hits, wcs, mask = children
+        return cls(name, data, comm, wcs, ivar, hits, mask)
 
 
 @register_pytree_node_class
