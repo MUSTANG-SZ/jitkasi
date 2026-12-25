@@ -92,8 +92,11 @@ class Jumps(Solution):
                 if tod.data.ndim != 2:
                     raise ValueError("Jumps requires (ndet, nsamp) TODs")
                 idx = np.asarray(raw)
-                if idx.ndim != 1 or not np.issubdtype(idx.dtype, np.integer):
+                if idx.ndim != 1 or (
+                    idx.size > 0 and not np.issubdtype(idx.dtype, np.integer)
+                ):
                     raise TypeError("Jump indices must be a 1D integer array")
+                idx = idx.astype(np.int64)
                 if (
                     np.any(idx < 0)
                     or np.any(idx >= tod.data.size)
