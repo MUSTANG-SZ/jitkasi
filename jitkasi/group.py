@@ -2,6 +2,8 @@
 Generic collections with a shared noise model.
 """
 
+from __future__ import annotations
+
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -18,6 +20,11 @@ DataArray = Shaped[Array, "..."]
 DataTuple = tuple[DataArray, ...]
 
 
+class NullParent:
+    def invalidate_cache(self):
+        pass
+
+
 class HasData(Protocol):
     """
     Protocol for objects that store data in a JAX array.
@@ -29,6 +36,7 @@ class HasData(Protocol):
     """
 
     data: DataArray
+    _parent: Group | NullParent
 
 
 T = TypeVar("T", bound=HasData)
@@ -67,8 +75,15 @@ class Group(Generic[T]):
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name in ("items", "noise") and name in self.__dict__:
+            if name == "items":
+                for item in value:
+                    item._parent = self
             self.invalidate_cache()
         super().__setattr__(name, value)
+
+    def __post_init__(self) -> None:
+        for item in self.items:
+            item._parent = self
 
     @property
     def data(self) -> DataTuple:
@@ -181,12 +196,13 @@ class Group(Generic[T]):
     def copy(self, deep: bool = False) -> Self:
         """
         Return a copy of the group with its filtered-data cache cleared.
-        A shallow copy shares members, noise, and `ldata` arrays.
+        A shallow copy shares noise, ldata arrays, and member data arrays,
+        but creates new member objects with independent parent references.
 
         Parameters
         ----------
         deep : bool, default: False
-            If True also copy the contained objects.
+            If True also deep-copy the contained objects.
 
         Returns
         -------
@@ -194,10 +210,15 @@ class Group(Generic[T]):
             A copy of this group.
         """
         if deep:
-            cp = deepcopy(self)
+            items = [deepcopy(item) for item in self.items]
+            noise = deepcopy(self.noise)
+            ldata = deepcopy(self.ldata)
         else:
-            cp = copy(self)
-            object.__setattr__(cp, "items", copy(self.items))
+            items = [copy(item) for item in self.items]
+            noise = self.noise
+            ldata = self.ldata
+
+        cp = type(self)(items, noise, ldata)
         cp.__dict__.pop("data_filt", None)
         return cp
 
@@ -230,6 +251,7 @@ class Group(Generic[T]):
             The object to insert.
         """
         self.items.insert(key, value)
+        value._parent = self
         self.invalidate_cache()
 
     def append(self, value: T) -> None:
@@ -242,6 +264,7 @@ class Group(Generic[T]):
             The object to append.
         """
         self.items.append(value)
+        value._parent = self
         self.invalidate_cache()
 
     def extend(self, values: Iterable[T]) -> None:
@@ -254,6 +277,8 @@ class Group(Generic[T]):
             The objects to append.
         """
         self.items.extend(values)
+        for value in values:
+            value._parent = self
         self.invalidate_cache()
 
     # Functions for making this a pytree

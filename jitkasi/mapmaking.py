@@ -3,7 +3,7 @@ Core mapmaking functions for TODs and solutions.
 """
 
 from functools import partial
-from typing import TypeAlias
+from typing import Optional, TypeAlias
 
 import jax.numpy as jnp
 from jax import jit, lax
@@ -38,27 +38,8 @@ def make_lhs(solutionset: SolutionSet, todvec: TODVec) -> SolutionSet:
     lhs : SolutionSet
         The result of applying $P^T N^{-1} P$ to `solutionset`.
     """
-    lhs = solutionset.copy()
-    for group in lhs:
-        for solution in group:
-            solution.data = jnp.zeros_like(solution.data)
-    for tod_group in todvec:
-        projected = tuple(jnp.zeros_like(tod.data) for tod in tod_group)
-        for sol_group in solutionset:
-            for solution in sol_group:
-                tmp = solution.to_tods(tod_group)
-                projected = tuple(dat + tod.data for dat, tod in zip(projected, tmp))
-        filtered = tod_group.apply_noise(projected)
-        filtered_group = tod_group.copy()
-        filtered_group.items = [tod.copy() for tod in tod_group]
-        for tod, data in zip(filtered_group, filtered):
-            tod.data = data
-        filtered_group.invalidate_cache()
-        for out_group, sol_group in zip(lhs, solutionset):
-            for out_sol, solution in zip(out_group, sol_group):
-                tmp = solution.from_tods(filtered_group, use_filt=False)
-                out_sol.data = out_sol.data + tmp.data
-    return lhs
+    projected = solutionset.to_tods(todvec)
+    return solutionset.from_tods(projected, use_filt=True)
 
 
 @jit
@@ -118,6 +99,41 @@ def _pcg_step(step: int, pars: PCGState) -> PCGState:
     beta = rz_new / rz
     p = z + beta * p
     return todvec, precon, p, x, r, z, rz_new
+
+
+def cast_inputs(
+    ssets: tuple[SolutionSet, ...], dtype: Optional[jnp.dtype] = None
+) -> tuple[SolutionSet, ...]:
+    """
+    Cast SolutionSet data to a common floating point dtype.
+
+    Parameters
+    ----------
+    ssets : tuple[SolutionSet, ...]
+        Solution sets to cast.
+    dtype : jnp.dtype, Optional, default: None
+        Target dtype.
+        If None, use the highest precision among all solution data arrays.
+
+    Returns
+    -------
+    result : tuple[SolutionSet, ...]
+        Copies with all solution data cast to the common dtype.
+    """
+    if dtype is None:
+        dtype = jnp.result_type(
+            *(sol.data for sset in ssets for group in sset for sol in group)
+        )
+
+    result = []
+    for sset in ssets:
+        out = sset.copy()
+        for group in out:
+            for sol in group:
+                sol.data = sol.data.astype(dtype)
+        result.append(out)
+
+    return tuple(result)
 
 
 @partial(jit, static_argnames=("maxiter",))

@@ -13,8 +13,8 @@ from jaxtyping import Array, Float
 from mpi4py import MPI
 from typing_extensions import Self
 
-from ..group import Group
-from ..tod import TOD, TODVec
+from ..group import Group, NullParent
+from ..tod import TODVec
 
 SolutionData: TypeAlias = Float[Array, "..."]
 Scalar: TypeAlias = Float[Array, ""]
@@ -57,45 +57,53 @@ class Solution:
     name: str
     data: SolutionData
     comm: MPI.Intracomm
+    _parent: Group | NullParent = field(
+        default_factory=NullParent, repr=False, compare=False, kw_only=True
+    )
 
-    def to_tods(self, group: Group[TOD]) -> Group[TOD]:
+    def __setattr__(self, name: str, value: Any):
+        if name == "data" and "data" in self.__dict__:
+            parent = self.__dict__.get("_parent")
+            if parent is not None:
+                parent.invalidate_cache()
+        object.__setattr__(self, name, value)
+
+    def to_tods(self, todvec: TODVec) -> TODVec:
         """
-        Project this solution into a group of TODs.
-        Return a group with the same members and ordering as the input,
-        containing the projected data. Subclasses must implement this.
+        Project this solution into a TODVec.
+        Subclasses must implement this and return new objects.
 
         Parameters
         ----------
-        group : Group[TOD]
-            TODs containing pointing information.
+        todvec : TODVec
+            TODs containing pointing and shape information.
 
         Returns
         -------
-        group_out : Group[TOD]
+        todvec_out : TODVec
             The projected TODs.
         """
-        _ = group
+        _ = todvec
         raise NotImplementedError
 
-    def from_tods(self, group: Group[TOD], use_filt: bool = True) -> Self:
+    def from_tods(self, todvec: TODVec, use_filt: bool = True) -> Self:
         """
-        Project a group of TODs back into this solution.
-        When `use_filt` is True, use the group's cached filtered data.
+        Project a TODVec back into this solution.
         Subclasses must implement this and return a new solution.
 
         Parameters
         ----------
-        group : Group[TOD]
+        todvec : TODVec
             TODs to project from.
         use_filt : bool, default: True
-            If True use the filtered data.
+            If True use the groups' filtered data.
 
         Returns
         -------
         solution_out : Solution
             The projected solution.
         """
-        _ = (group, use_filt)
+        _ = (todvec, use_filt)
         raise NotImplementedError
 
     @classmethod
@@ -207,12 +215,12 @@ class Solution:
 
     # Functions for making this a pytree
     # Don't call this on your own
-    def tree_flatten(self) -> tuple[tuple[SolutionData], tuple[str, MPI.Intracomm]]:
+    def tree_flatten(self) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
         return (self.data,), (self.name, self.comm)
 
     @classmethod
     def tree_unflatten(
-        cls, aux_data: tuple[str, MPI.Intracomm], children: tuple[SolutionData]
+        cls, aux_data: tuple[Any, ...], children: tuple[Any, ...]
     ) -> Self:
         name, comm = aux_data
         return cls(name, children[0], comm)
@@ -280,21 +288,31 @@ class SolutionSet:
             TODs with all solutions projected into their data.
         """
         result = todvec.copy()
-        for out_group, in_group in zip(result, todvec):
-            for out_tod in out_group:
-                out_tod.data = jnp.zeros_like(out_tod.data)
-            for sol_group in self:
-                for sol in sol_group:
-                    projected = sol.to_tods(in_group)
-                    for out_tod, projected_tod in zip(out_group, projected):
-                        out_tod.data = out_tod.data + projected_tod.data
-            out_group.invalidate_cache()
+
+        for group in result:
+            for tod in group:
+                tod.data = jnp.zeros_like(tod.data)
+            group.invalidate_cache()
+
+        for solution in self.iter_solutions():
+            projected = solution.to_tods(todvec)
+
+            if len(projected) != len(result):
+                raise ValueError("Projection returned the wrong number of groups")
+
+            for out_group, projected_group in zip(result, projected):
+                if len(out_group) != len(projected_group):
+                    raise ValueError("Projection returned the wrong number of TODs")
+
+                for out_tod, projected_tod in zip(out_group, projected_group):
+                    out_tod.data = out_tod.data + projected_tod.data
+
         return result
 
     @partial(jit, static_argnames=("use_filt",))
     def from_tods(self, todvec: TODVec, use_filt: bool = True) -> Self:
         """
-        Project all TOD groups into the solutions.
+        Project all TODs into each solution.
         Contributions from different TOD groups are added together.
 
         Parameters
@@ -307,19 +325,17 @@ class SolutionSet:
         Returns
         -------
         solutionset_out : SolutionSet
-            The solutions with the TODs projected into their data.
+            Solutions with the TODs projected into their data.
         """
         result = self.copy()
+
         for out_group, in_group in zip(result, self):
             for i, sol in enumerate(in_group):
-                total = None
-                for tod_group in todvec:
-                    projected = sol.from_tods(tod_group, use_filt=use_filt)
-                    total = projected if total is None else total + projected
-                if total is None:
-                    total = sol.copy()
-                    total.data = jnp.zeros_like(sol.data)
-                out_group[i] = total
+                out_group[i] = sol.from_tods(
+                    todvec,
+                    use_filt=use_filt,
+                )
+
         return result
 
     def _binary(self, other: Any, op: str) -> Self:
@@ -450,9 +466,7 @@ class SolutionSet:
 
     # Functions for making this a pytree
     # Don't call this on your own
-    def tree_flatten(
-        self,
-    ) -> tuple[tuple[Group[Solution], ...], tuple[MPI.Intracomm]]:
+    def tree_flatten(self) -> tuple[tuple[Group[Solution], ...], tuple[MPI.Intracomm]]:
         return tuple(self.solutions), (self.comm,)
 
     @classmethod
