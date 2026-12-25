@@ -13,8 +13,8 @@ from jaxtyping import Array, Float
 from mpi4py import MPI
 from typing_extensions import Self
 
-from ..group import Group
-from ..tod import TOD, TODVec
+from ..group import Group, NullParent
+from ..tod import TODVec
 
 SolutionData: TypeAlias = Float[Array, "..."]
 Scalar: TypeAlias = Float[Array, ""]
@@ -57,6 +57,16 @@ class Solution:
     name: str
     data: SolutionData
     comm: MPI.Intracomm
+    _parent: Group | NullParent = field(
+        default_factory=NullParent, repr=False, compare=False, kw_only=True
+    )
+
+    def __setattr__(self, name: str, value: Any):
+        if name == "data" and "data" in self.__dict__:
+            parent = self.__dict__.get("_parent")
+            if parent is not None:
+                parent.invalidate_cache()
+        object.__setattr__(self, name, value)
 
     def to_tods(self, todvec: TODVec) -> TODVec:
         """

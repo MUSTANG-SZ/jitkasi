@@ -13,7 +13,7 @@ from jaxtyping import Array, Float, Shaped
 from mpi4py import MPI
 from typing_extensions import Self
 
-from .group import Group
+from .group import Group, NullParent
 
 
 @register_pytree_node_class
@@ -53,6 +53,16 @@ class TOD:
     meta: dict[str, Any] = field(default_factory=dict)
     xpix: Float[Array, "det sample"] | None = field(default=None, repr=False)
     ypix: Float[Array, "det sample"] | None = field(default=None, repr=False)
+    _parent: Group | NullParent = field(
+        default_factory=NullParent, repr=False, compare=False, kw_only=True
+    )
+
+    def __setattr__(self, name: str, value: Any):
+        if name == "data" and "data" in self.__dict__:
+            parent = self.__dict__.get("_parent")
+            if parent is not None:
+                parent.invalidate_cache()
+        object.__setattr__(self, name, value)
 
     def __post_init__(self) -> None:
         shapes = [self.data.shape, self.x.shape, self.y.shape]
