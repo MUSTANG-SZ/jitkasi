@@ -3,7 +3,7 @@ Core mapmaking functions for TODs and solutions.
 """
 
 from functools import partial
-from typing import TypeAlias
+from typing import Optional, TypeAlias
 
 import jax.numpy as jnp
 from jax import jit, lax
@@ -99,6 +99,41 @@ def _pcg_step(step: int, pars: PCGState) -> PCGState:
     beta = rz_new / rz
     p = z + beta * p
     return todvec, precon, p, x, r, z, rz_new
+
+
+def cast_inputs(
+    ssets: tuple[SolutionSet, ...], dtype: Optional[jnp.dtype] = None
+) -> tuple[SolutionSet, ...]:
+    """
+    Cast SolutionSet data to a common floating point dtype.
+
+    Parameters
+    ----------
+    ssets : tuple[SolutionSet, ...]
+        Solution sets to cast.
+    dtype : jnp.dtype, Optional, default: None
+        Target dtype.
+        If None, use the highest precision among all solution data arrays.
+
+    Returns
+    -------
+    result : tuple[SolutionSet, ...]
+        Copies with all solution data cast to the common dtype.
+    """
+    if dtype is None:
+        dtype = jnp.result_type(
+            *(sol.data for sset in ssets for group in sset for sol in group)
+        )
+
+    result = []
+    for sset in ssets:
+        out = sset.copy()
+        for group in out:
+            for sol in group:
+                sol.data = sol.data.astype(dtype)
+        result.append(out)
+
+    return tuple(result)
 
 
 @partial(jit, static_argnames=("maxiter",))

@@ -72,6 +72,7 @@ def tod2map_pix(
     # coordinates into otherwise valid pixels on another map row.
     inside = (indices_x >= 0) & (indices_x < nx) & (indices_y >= 0) & (indices_y < ny)
     flat_indices = jnp.where(inside, indices_x * ny + indices_y, nx * ny)
+    values = values.astype(map_data.dtype)
     out = map_data.ravel().at[flat_indices].add(values, mode="drop")
     return out.reshape(map_data.shape)
 

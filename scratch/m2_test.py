@@ -4,6 +4,8 @@ import time
 from copy import deepcopy
 
 import jax
+
+jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import minkasi
 import numpy as np
@@ -206,6 +208,7 @@ array_stats("JAX RHS map", first_map(rhs).data)
 require_finite("JAX RHS map", first_map(rhs).data)
 
 log("Running PCG")
+rhs, x0, pset = jm.cast_inputs((rhs, x0, pset), dtype=jnp.float32)
 array_stats("Initial guess", first_map(x0).data)
 require_finite("Initial guess", first_map(x0).data)
 t0 = time.time()
