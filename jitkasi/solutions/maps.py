@@ -90,6 +90,29 @@ class WCSMap(Solution):
         if self.mask.shape != self.data.shape:
             self.mask = jnp.ones_like(self.data, dtype=bool)
 
+    def _combine_mask(self, other: Any) -> MapMask:
+        if isinstance(other, WCSMap):
+            return self.mask * other.mask
+        return self.mask
+
+    def __add__(self, other: Any) -> Self:
+        result = super().__add__(other)
+        result.mask = self._combine_mask(other)
+        result.data = jnp.where(result.mask, result.data, 0.0)
+        return result
+
+    def __sub__(self, other: Any) -> Self:
+        result = super().__sub__(other)
+        result.mask = self._combine_mask(other)
+        result.data = jnp.where(result.mask, result.data, 0.0)
+        return result
+
+    def __mul__(self, other: Any) -> Self:
+        result = super().__mul__(other)
+        result.mask = self._combine_mask(other)
+        result.data = jnp.where(result.mask, result.data, 0.0)
+        return result
+
     @cached_property
     def xy(self) -> tuple[MapArray, MapArray]:
         xx, yy = jnp.meshgrid(
